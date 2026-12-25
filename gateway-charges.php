@@ -104,6 +104,11 @@ function cgf_api_parameters($params, $array) {
   $feed = $array[0];
   $submission_data = $array[1];
 
+  $charg_label = '';
+  $fix_charges = 0;
+  $per_charges = 0;
+  $low_charges = 0;
+
   if ( $gf_global_settings = get_option( 'gravityformsaddon_gravityformschip_settings' ) ) {
     $charg_label  = rgar( $gf_global_settings, 'charges_label' );
     $fix_charges  = rgar( $gf_global_settings, 'pass_fixed_charges' );
@@ -120,19 +125,27 @@ function cgf_api_parameters($params, $array) {
     $low_charges  = rgars( $feed, 'meta/pass_lowest_charges' );
   }
 
-  $payment_amount_location = rgars( $feed, 'meta/paymentAmount'); // location for payment amount
+  // Gravity Forms stores the amount field under a different feed meta key
+  // for subscription feeds (recurringAmount); fall back to form_total like
+  // the host plugin's get_payment_field().
+  $amount_meta_key         = rgars( $feed, 'meta/transactionType' ) === 'subscription' ? 'recurringAmount' : 'paymentAmount';
+  $payment_amount_location = rgars( $feed, 'meta/' . $amount_meta_key, 'form_total' );
+
+  $amount = 0;
 
   // This if the total amount choose to form total
   if ($payment_amount_location == 'form_total'){
-    $amount       = rgar( $submission_data, 'payment_amount' ) * 100;
+    $amount       = floatval( rgar( $submission_data, 'payment_amount' ) ) * 100;
   } else {
     // This if the total amount choose to specific product.
     $items = rgar( $submission_data, 'line_items');
-    foreach ($items as $item){
-      if ($item['id'] == $payment_amount_location){
-        // It is important to multiply with quantity to get real amount
-        $amount       = $item['unit_price'] * $item['quantity'] * 100;
-        break;
+    if ( is_array( $items ) ) {
+      foreach ( $items as $item ) {
+        if ( isset( $item['id'], $item['unit_price'], $item['quantity'] ) && (string) $item['id'] === (string) $payment_amount_location ) {
+          // It is important to multiply with quantity to get real amount
+          $amount       = floatval( $item['unit_price'] ) * floatval( $item['quantity'] ) * 100;
+          break;
+        }
       }
     }
   }
@@ -140,25 +153,23 @@ function cgf_api_parameters($params, $array) {
   // add gateway charges calculation
   $price_charges = 0;
 
-  if (!empty(round($amount))) {
-    $price_charges += round($amount) * ( $per_charges / 100 / 100 ); // 101 for 1.01%
-  }      
+  if ( is_numeric( $per_charges ) && round( $amount ) > 0 ) {
+    $price_charges += round( $amount ) * ( floatval( $per_charges ) / 100 / 100 ); // 101 for 1.01%
+  }
 
-  if (!empty(round($fix_charges))) {
-    $price_charges += $fix_charges;
+  if ( is_numeric( $fix_charges ) ) {
+    $price_charges += floatval( $fix_charges );
+  }
 
-    if (!empty(round($low_charges))) {
-      if (round($low_charges) > round($price_charges)) {
-        $price_charges = $low_charges;
-      }
-    }
-  
-    if (round($price_charges) > 0) {
-      $params['purchase']['products'][] = array(
-        'name'  => $charg_label,
-        'price' => round($price_charges),
-      );
-    }
+  if ( is_numeric( $low_charges ) && round( $low_charges ) > 0 && round( $low_charges ) > round( $price_charges ) ) {
+    $price_charges = floatval( $low_charges );
+  }
+
+  if ( round( $price_charges ) > 0 ) {
+    $params['purchase']['products'][] = array(
+      'name'  => $charg_label,
+      'price' => round( $price_charges ),
+    );
   }
 
   return $params;
