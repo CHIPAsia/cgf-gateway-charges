@@ -104,6 +104,11 @@ function cgf_api_parameters($params, $array) {
   $feed = $array[0];
   $submission_data = $array[1];
 
+  $charg_label = '';
+  $fix_charges = 0;
+  $per_charges = 0;
+  $low_charges = 0;
+
   if ( $gf_global_settings = get_option( 'gravityformsaddon_gravityformschip_settings' ) ) {
     $charg_label  = rgar( $gf_global_settings, 'charges_label' );
     $fix_charges  = rgar( $gf_global_settings, 'pass_fixed_charges' );
@@ -120,45 +125,48 @@ function cgf_api_parameters($params, $array) {
     $low_charges  = rgars( $feed, 'meta/pass_lowest_charges' );
   }
 
-  $payment_amount_location = rgars( $feed, 'meta/paymentAmount'); // location for payment amount
+  // The host plugin has already resolved the first charge into the purchase
+  // products (including subscription trial and setup-fee adjustments), so the
+  // fee base is the sum of those products rather than the raw submission data.
+  $base_amount_cents = 0;
+  $products          = isset( $params['purchase']['products'] ) && is_array( $params['purchase']['products'] ) ? $params['purchase']['products'] : array();
 
-  // This if the total amount choose to form total
-  if ($payment_amount_location == 'form_total'){
-    $amount       = rgar( $submission_data, 'payment_amount' ) * 100;
-  } else {
-    // This if the total amount choose to specific product.
-    $items = rgar( $submission_data, 'line_items');
-    foreach ($items as $item){
-      if ($item['id'] == $payment_amount_location){
-        // It is important to multiply with quantity to get real amount
-        $amount       = $item['unit_price'] * $item['quantity'] * 100;
-        break;
-      }
+  foreach ( $products as $product ) {
+    if ( ! is_array( $product ) || ! isset( $product['price'] ) || ! is_numeric( $product['price'] ) ) {
+      continue;
+    }
+    $product_price    = floatval( $product['price'] );
+    $product_quantity = isset( $product['quantity'] ) && is_numeric( $product['quantity'] ) ? floatval( $product['quantity'] ) : 1;
+
+    if ( $product_price > 0 && $product_quantity > 0 ) {
+      $base_amount_cents += $product_price * $product_quantity;
     }
   }
 
   // add gateway charges calculation
   $price_charges = 0;
 
-  if (!empty(round($amount))) {
-    $price_charges += round($amount) * ( $per_charges / 100 / 100 ); // 101 for 1.01%
-  }      
-
-  if (!empty(round($fix_charges))) {
-    $price_charges += $fix_charges;
-
-    if (!empty(round($low_charges))) {
-      if (round($low_charges) > round($price_charges)) {
-        $price_charges = $low_charges;
-      }
+  if ( round( $base_amount_cents ) > 0 ) {
+    if ( is_numeric( $per_charges ) ) {
+      $price_charges += round( $base_amount_cents ) * ( floatval( $per_charges ) / 100 / 100 ); // 101 for 1.01%
     }
-  
-    if (round($price_charges) > 0) {
-      $params['purchase']['products'][] = array(
-        'name'  => $charg_label,
-        'price' => round($price_charges),
-      );
+
+    if ( is_numeric( $fix_charges ) ) {
+      $price_charges += floatval( $fix_charges );
     }
+
+    // The floor is a minimum for a fee that is otherwise due; it is not a
+    // standalone charge when percentage and fixed charges are both zero.
+    if ( round( $price_charges ) > 0 && is_numeric( $low_charges ) && round( $low_charges ) > round( $price_charges ) ) {
+      $price_charges = floatval( $low_charges );
+    }
+  }
+
+  if ( round( $price_charges ) > 0 ) {
+    $params['purchase']['products'][] = array(
+      'name'  => $charg_label,
+      'price' => round( $price_charges ),
+    );
   }
 
   return $params;
