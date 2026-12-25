@@ -20,3 +20,7 @@ Screenshot 2: Invoice page stating gateway charges
 ## Other
 
 Facebook: [Merchants & DEV Community](https://www.facebook.com/groups/3210496372558088)
+
+## Changelog
+
+See [CHANGELOG.md](./CHANGELOG.md) for the full history.
